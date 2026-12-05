@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Inline inventory synonyms for App Actions / Gemini / Google Assistant -->
+    <string-array name="feature_off_synonyms">
+        <item>Disabled</item>
+        <item>Off</item>
+        <item>Deactivate</item>
+        <item>Disable</item>
+        <item>Stop</item>
+        <item>Turn off</item>
+        <item>None</item>
+        <item>Disabled mode</item>
+    </string-array>
+
+    <string-array name="feature_kill_all_synonyms">
+        <item>Enabled</item>
+        <item>On</item>
+        <item>Kill all</item>
+        <item>Block</item>
+        <item>Block all</item>
+        <item>Activate</item>
+        <item>Turn on</item>
+        <item>Enabled mode</item>
+    </string-array>
+
+    <string-array name="feature_vip_only_synonyms">
+        <item>Protected</item>
+        <item>VIP</item>
+        <item>VIP only</item>
+        <item>VIP mode</item>
+        <item>Whitelist</item>
+        <item>Only VIP</item>
+        <item>Protected mode</item>
+    </string-array>
+
+    <!-- Query patterns for Custom Assistant Intents -->
+    <string-array name="custom_mode_query_patterns">
+        <item>switch mode to $mode</item>
+        <item>set mode to $mode</item>
+        <item>turn on $mode</item>
+        <item>activate $mode</item>
+    </string-array>
+</resources>

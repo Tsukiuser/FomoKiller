@@ -21,12 +21,12 @@ object AppState {
 
     fun getKeywords(mode: FomoMode, isBlockList: Boolean): Set<String> {
         val key = "${KEY_KEYWORDS_PREFIX}${mode.name}_${if (isBlockList) "block" else "allow"}"
-        return prefs.getStringSet(key, emptySet()) ?: emptySet()
+        return requirePrefs().getStringSet(key, emptySet())?.toSet() ?: emptySet()
     }
 
     fun setKeywords(mode: FomoMode, isBlockList: Boolean, keywords: Set<String>) {
         val key = "${KEY_KEYWORDS_PREFIX}${mode.name}_${if (isBlockList) "block" else "allow"}"
-        prefs.edit().putStringSet(key, keywords).apply()
+        requirePrefs().edit().putStringSet(key, keywords.toSet()).apply()
     }
 
     val ALWAYS_ALLOWED_PACKAGES = setOf(
@@ -47,35 +47,52 @@ object AppState {
         "com.android.settings"
     )
 
-    private lateinit var prefs: SharedPreferences
+    @Volatile
+    private var prefs: SharedPreferences? = null
 
     fun init(context: Context) {
-        prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs == null) {
+            synchronized(this) {
+                if (prefs == null) {
+                    prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                }
+            }
+        }
     }
 
+    private fun requirePrefs(): SharedPreferences =
+        prefs ?: throw IllegalStateException("AppState.init(context) doit être appelé avant d'accéder à AppState")
+
     var openCount: Int
-        get() = prefs.getInt(KEY_OPEN_COUNT, 0)
-        set(value) = prefs.edit().putInt(KEY_OPEN_COUNT, value).apply()
+        get() = requirePrefs().getInt(KEY_OPEN_COUNT, 0)
+        set(value) = requirePrefs().edit().putInt(KEY_OPEN_COUNT, value).apply()
 
     var reDisplayNotifications: Boolean
-        get() = prefs.getBoolean(KEY_REDISPLAY, false)
-        set(value) = prefs.edit().putBoolean(KEY_REDISPLAY, value).apply()
+        get() = requirePrefs().getBoolean(KEY_REDISPLAY, false)
+        set(value) = requirePrefs().edit().putBoolean(KEY_REDISPLAY, value).apply()
 
     var autoUpdateEnabled: Boolean
-        get() = prefs.getBoolean(KEY_AUTO_UPDATE, false)
-        set(value) = prefs.edit().putBoolean(KEY_AUTO_UPDATE, value).apply()
+        get() = requirePrefs().getBoolean(KEY_AUTO_UPDATE, false)
+        set(value) = requirePrefs().edit().putBoolean(KEY_AUTO_UPDATE, value).apply()
 
     var currentMode: FomoMode
-        get() = FomoMode.valueOf(prefs.getString(KEY_MODE, FomoMode.OFF.name) ?: FomoMode.OFF.name)
-        set(value) = prefs.edit().putString(KEY_MODE, value.name).apply()
+        get() {
+            val raw = requirePrefs().getString(KEY_MODE, FomoMode.OFF.name) ?: FomoMode.OFF.name
+            return try {
+                FomoMode.valueOf(raw)
+            } catch (_: IllegalArgumentException) {
+                FomoMode.OFF
+            }
+        }
+        set(value) = requirePrefs().edit().putString(KEY_MODE, value.name).apply()
 
     var blockedApps: Set<String>
-        get() = prefs.getStringSet(KEY_BLOCKED_APPS, emptySet()) ?: emptySet()
-        set(value) = prefs.edit().putStringSet(KEY_BLOCKED_APPS, value).apply()
+        get() = requirePrefs().getStringSet(KEY_BLOCKED_APPS, emptySet())?.toSet() ?: emptySet()
+        set(value) = requirePrefs().edit().putStringSet(KEY_BLOCKED_APPS, value.toSet()).apply()
 
     var vipApps: Set<String>
-        get() = prefs.getStringSet(KEY_VIP_APPS, emptySet()) ?: emptySet()
-        set(value) = prefs.edit().putStringSet(KEY_VIP_APPS, value).apply()
+        get() = requirePrefs().getStringSet(KEY_VIP_APPS, emptySet())?.toSet() ?: emptySet()
+        set(value) = requirePrefs().edit().putStringSet(KEY_VIP_APPS, value.toSet()).apply()
 
     fun shouldBlockNotification(packageName: String, title: String? = null, text: String? = null): Boolean {
         // En mode OFF, rien n'est jamais bloqué

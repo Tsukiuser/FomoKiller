@@ -1,43 +1,97 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <!-- Built-in Intent: OPEN_APP_FEATURE (Google Assistant & Gemini) -->
+    <capability android:name="actions.intent.OPEN_APP_FEATURE">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.fomokiller"
+            android:targetClass="com.fomokiller.MainActivity">
+            <parameter
+                android:name="feature"
+                android:key="mode" />
+        </intent>
+        <!-- Required Fallback intent for OPEN_APP_FEATURE when no feature parameter is extracted -->
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.fomokiller"
+            android:targetClass="com.fomokiller.MainActivity" />
+    </capability>
+
+    <!-- Custom Intent: SET_FOMO_MODE -->
+    <capability android:name="custom.actions.intent.SET_FOMO_MODE"
+        app:queryPatterns="@array/custom_mode_query_patterns">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.fomokiller"
+            android:targetClass="com.fomokiller.MainActivity">
+            <parameter
+                android:name="mode"
+                android:key="mode"
+                android:mimeType="text/*" />
+        </intent>
+    </capability>
+
+    <!-- Static Shortcuts with Capability & Parameter Binding (Inline Inventory for OPEN_APP_FEATURE) -->
     <shortcut
-        android:shortcutId="mode_off"
+        android:shortcutId="OFF"
         android:enabled="true"
         android:icon="@drawable/ic_tile_fomo"
         android:shortcutShortLabel="@string/mode_off"
         android:shortcutLongLabel="@string/mode_off">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding
+                android:key="feature"
+                android:value="@array/feature_off_synonyms" />
+        </capability-binding>
         <intent
-            android:action="com.fomokiller.ACTION_SET_MODE"
+            android:action="android.intent.action.VIEW"
             android:targetPackage="com.fomokiller"
-            android:targetClass="com.fomokiller.FomoActionReceiver">
+            android:targetClass="com.fomokiller.MainActivity">
             <extra android:name="mode" android:value="OFF" />
+            <extra android:name="from_shortcut" android:value="true" />
         </intent>
-        <capability-binding android:capability="actions.intent.TBD" />
     </shortcut>
+
     <shortcut
-        android:shortcutId="mode_kill_all"
+        android:shortcutId="KILL_ALL"
         android:enabled="true"
         android:icon="@drawable/ic_tile_fomo"
         android:shortcutShortLabel="@string/mode_kill_all"
         android:shortcutLongLabel="@string/mode_kill_all">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding
+                android:key="feature"
+                android:value="@array/feature_kill_all_synonyms" />
+        </capability-binding>
         <intent
-            android:action="com.fomokiller.ACTION_SET_MODE"
+            android:action="android.intent.action.VIEW"
             android:targetPackage="com.fomokiller"
-            android:targetClass="com.fomokiller.FomoActionReceiver">
+            android:targetClass="com.fomokiller.MainActivity">
             <extra android:name="mode" android:value="KILL_ALL" />
+            <extra android:name="from_shortcut" android:value="true" />
         </intent>
     </shortcut>
+
     <shortcut
-        android:shortcutId="mode_vip_only"
+        android:shortcutId="VIP_ONLY"
         android:enabled="true"
         android:icon="@drawable/ic_tile_fomo"
         android:shortcutShortLabel="@string/mode_vip_only"
         android:shortcutLongLabel="@string/mode_vip_only">
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding
+                android:key="feature"
+                android:value="@array/feature_vip_only_synonyms" />
+        </capability-binding>
         <intent
-            android:action="com.fomokiller.ACTION_SET_MODE"
+            android:action="android.intent.action.VIEW"
             android:targetPackage="com.fomokiller"
-            android:targetClass="com.fomokiller.FomoActionReceiver">
+            android:targetClass="com.fomokiller.MainActivity">
             <extra android:name="mode" android:value="VIP_ONLY" />
+            <extra android:name="from_shortcut" android:value="true" />
         </intent>
     </shortcut>
+
 </shortcuts>

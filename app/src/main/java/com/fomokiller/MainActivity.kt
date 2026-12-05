@@ -188,6 +188,9 @@ class MainActivity : AppCompatActivity() {
 
         // Check for updates if allowed by user and on Wi-Fi
         checkForUpdatesIfAllowed()
+
+        // Handle shortcut / automation intents (Tasker, Routines, etc.)
+        handleShortcutIntent(intent)
     }
 
     private fun updateOrientationLock() {
@@ -751,7 +754,7 @@ class MainActivity : AppCompatActivity() {
             titleView.text = note.title
             descView.text = note.description
             tile.setOnClickListener {
-                if (note.link.isNotEmpty()) {
+                if (note.link.isNotEmpty() && isTrustedUpdateUrl(note.link)) {
                     try {
                         val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(note.link))
                         startActivity(browserIntent)
@@ -763,27 +766,104 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun isTrustedUpdateUrl(rawUrl: String): Boolean =
+        RemoteManager.isTrustedGitHubUrl(rawUrl)
+
+    private fun getSignatureHashes(packageInfo: android.content.pm.PackageInfo): Set<String> {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        val sigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            packageInfo.signingInfo?.apkContentsSigners
+        } else {
+            @Suppress("DEPRECATION")
+            packageInfo.signatures
+        } ?: return emptySet()
+
+        return sigs.map { sig ->
+            digest.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.toSet()
+    }
+
+    private fun verifyDownloadedApk(apkFile: java.io.File): Boolean {
+        return try {
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                @Suppress("DEPRECATION")
+                PackageManager.GET_SIGNATURES
+            }
+            val archiveInfo = packageManager.getPackageArchiveInfo(apkFile.absolutePath, flags) ?: return false
+            if (archiveInfo.packageName != packageName) return false
+
+            val installedInfo = packageManager.getPackageInfo(packageName, flags)
+            val archiveHashes = getSignatureHashes(archiveInfo)
+            val installedHashes = getSignatureHashes(installedInfo)
+
+            archiveHashes.isNotEmpty() && archiveHashes.any { it in installedHashes }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun startApkDownload(downloadUrl: String) {
+        if (!isTrustedUpdateUrl(downloadUrl)) {
+            Toast.makeText(this, getString(R.string.update_error), Toast.LENGTH_SHORT).show()
+            return
+        }
         Toast.makeText(this, getString(R.string.update_downloading), Toast.LENGTH_SHORT).show()
         Thread {
+            var conn: java.net.HttpURLConnection? = null
             try {
                 val url = java.net.URL(downloadUrl)
-                val conn = url.openConnection() as java.net.HttpURLConnection
-                conn.connectTimeout = 15000
-                conn.readTimeout = 15000
+                conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 15000
+                    readTimeout = 15000
+                }
                 conn.connect()
 
+                if (!isTrustedUpdateUrl(conn.url.toString())) {
+                    runOnUiThread {
+                        Toast.makeText(this, getString(R.string.update_error), Toast.LENGTH_SHORT).show()
+                    }
+                    return@Thread
+                }
+
                 if (conn.responseCode == 200) {
+                    val maxBytes = 50L * 1024 * 1024 // 50 Mo max
+                    if (conn.contentLengthLong > maxBytes) {
+                        runOnUiThread {
+                            Toast.makeText(this, getString(R.string.update_error), Toast.LENGTH_SHORT).show()
+                        }
+                        return@Thread
+                    }
+
                     val updateDir = java.io.File(cacheDir, "updates")
                     if (!updateDir.exists()) updateDir.mkdirs()
                     val apkFile = java.io.File(updateDir, "update.apk")
                     if (apkFile.exists()) apkFile.delete()
 
+                    var totalRead = 0L
                     conn.inputStream.use { input ->
                         apkFile.outputStream().use { output ->
-                            input.copyTo(output)
+                            val buffer = ByteArray(8192)
+                            var bytesRead: Int
+                            while (input.read(buffer).also { bytesRead = it } != -1) {
+                                totalRead += bytesRead
+                                if (totalRead > maxBytes) {
+                                    throw IllegalStateException("APK trop volumineux")
+                                }
+                                output.write(buffer, 0, bytesRead)
+                            }
                         }
                     }
+
+                    if (!verifyDownloadedApk(apkFile)) {
+                        apkFile.delete()
+                        runOnUiThread {
+                            Toast.makeText(this, getString(R.string.update_error), Toast.LENGTH_SHORT).show()
+                        }
+                        return@Thread
+                    }
+
                     downloadedApkFile = apkFile
 
                     runOnUiThread {
@@ -795,9 +875,13 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             } catch (e: Exception) {
+                android.util.Log.w("MainActivity", "Erreur téléchargement APK: ${e.message}")
+                deleteDownloadedApk()
                 runOnUiThread {
                     Toast.makeText(this, getString(R.string.update_error), Toast.LENGTH_SHORT).show()
                 }
+            } finally {
+                conn?.disconnect()
             }
         }.start()
     }
@@ -1021,6 +1105,35 @@ class MainActivity : AppCompatActivity() {
             showAppPickerSheet(mode = "vip")
             true
         }
+    }
+
+    private fun handleShortcutIntent(intent: Intent?) {
+        val modeStr = intent?.getStringExtra("mode")
+            ?: intent?.getStringExtra("feature")
+            ?: intent?.data?.getQueryParameter("mode")
+            ?: intent?.data?.getQueryParameter("feature")
+            ?: return
+
+        val targetMode = when (modeStr.lowercase().trim()) {
+            "off", "disabled", "désactivé", "désactiver", "stop", "couper", "arrêt", "none", "mode_off" -> FomoMode.OFF
+            "kill_all", "enabled", "on", "bloquer", "bloquer tout", "black_list", "activé", "activer", "mode_kill_all" -> FomoMode.KILL_ALL
+            "vip_only", "protected", "protégé", "vip", "vip only", "vip mode", "mode vip", "whitelist", "liste blanche", "mode_vip_only" -> FomoMode.VIP_ONLY
+            else -> try { FomoMode.valueOf(modeStr.uppercase().trim()) } catch (_: Exception) { null }
+        } ?: return
+
+        AppState.currentMode = targetMode
+        FomoNotificationService.triggerApplyMode(this)
+        WearSyncHelper.broadcastModeToWear(this, targetMode)
+        updateUI()
+
+        if (intent?.getBooleanExtra("from_shortcut", false) == true) {
+            finish()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        handleShortcutIntent(intent)
     }
 
     private fun updateMode(mode: FomoMode) {

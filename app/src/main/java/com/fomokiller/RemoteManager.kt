@@ -3,6 +3,9 @@ package com.fomokiller
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
+import android.util.Log
+import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.random.Random
@@ -20,14 +23,19 @@ data class FomoUpdateInfo(
 
 object RemoteManager {
 
+    private const val TAG = "RemoteManager"
+    private const val MAX_TEXT_BYTES = 256 * 1024
     private const val GIST_NOTES_URL = "https://gist.githubusercontent.com/Tsukiuser/82ceda41adcabf5062525063c61dff67/raw"
     private const val GIST_UPDATE_URL = "https://gist.githubusercontent.com/Tsukiuser/3ae7d0246fb8eb98aecd4eccac77d63d/raw"
 
+    @Volatile
     var cachedNotes: List<FomoNote> = emptyList()
         private set
 
+    @Volatile
     var selectedSessionNote: FomoNote? = null
 
+    @Volatile
     var pendingUpdate: FomoUpdateInfo? = null
 
     fun clearPendingUpdate() {
@@ -48,50 +56,88 @@ object RemoteManager {
         return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
     }
 
+    fun isTrustedGitHubUrl(rawUrl: String): Boolean {
+        return try {
+            val uri = Uri.parse(rawUrl.trim())
+            if (!uri.scheme.equals("https", ignoreCase = true)) return false
+            val host = uri.host?.lowercase() ?: return false
+            host == "github.com" || host.endsWith(".github.com") ||
+                host == "githubusercontent.com" || host.endsWith(".githubusercontent.com")
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun fetchTrustedText(urlString: String): String? {
+        if (!isTrustedGitHubUrl(urlString)) {
+            Log.w(TAG, "Blocked untrusted URL")
+            return null
+        }
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (URL(urlString).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8000
+                readTimeout = 8000
+                requestMethod = "GET"
+            }
+            connection.connect()
+            if (!isTrustedGitHubUrl(connection.url.toString())) {
+                Log.w(TAG, "Blocked untrusted redirect")
+                return null
+            }
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) {
+                Log.w(TAG, "HTTP ${connection.responseCode} while fetching remote resource")
+                return null
+            }
+            connection.inputStream.use { input ->
+                val out = ByteArrayOutputStream()
+                val buffer = ByteArray(4096)
+                var total = 0
+                var read: Int
+                while (input.read(buffer).also { read = it } != -1) {
+                    total += read
+                    if (total > MAX_TEXT_BYTES) {
+                        Log.w(TAG, "Remote response exceeded max size")
+                        return null
+                    }
+                    out.write(buffer, 0, read)
+                }
+                out.toString(Charsets.UTF_8.name())
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Network fetch failed: ${e.message}")
+            null
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
     fun fetchNotesIfAvailable(context: Context, onComplete: ((List<FomoNote>) -> Unit)? = null) {
-        if (!isInternetConnected(context)) return
+        val appContext = context.applicationContext
+        if (!isInternetConnected(appContext)) return
 
         Thread {
-            try {
-                val url = URL(GIST_NOTES_URL)
-                val connection = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 8000
-                    readTimeout = 8000
-                    requestMethod = "GET"
-                }
-                if (connection.responseCode == 200) {
-                    val rawText = connection.inputStream.bufferedReader().use { it.readText() }
-                    val parsed = parseNotes(rawText)
-                    cachedNotes = parsed
-                    if (parsed.isNotEmpty() && selectedSessionNote == null) {
-                        selectedSessionNote = parsed[Random.nextInt(parsed.size)]
-                    }
-                    onComplete?.invoke(parsed)
-                }
-            } catch (_: Exception) {}
+            val rawText = fetchTrustedText(GIST_NOTES_URL) ?: return@Thread
+            val parsed = parseNotes(rawText)
+            cachedNotes = parsed
+            if (parsed.isNotEmpty() && selectedSessionNote == null) {
+                selectedSessionNote = parsed[Random.nextInt(parsed.size)]
+            }
+            onComplete?.invoke(parsed)
         }.start()
     }
 
     fun fetchUpdateIfWifi(context: Context, currentVersion: String, onUpdateAvailable: ((FomoUpdateInfo) -> Unit)? = null) {
-        if (!isWifiConnected(context)) return
+        val appContext = context.applicationContext
+        if (!isWifiConnected(appContext)) return
 
         Thread {
-            try {
-                val url = URL(GIST_UPDATE_URL)
-                val connection = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 8000
-                    readTimeout = 8000
-                    requestMethod = "GET"
-                }
-                if (connection.responseCode == 200) {
-                    val rawText = connection.inputStream.bufferedReader().use { it.readText() }
-                    val updateInfo = parseUpdate(rawText)
-                    if (updateInfo != null && isNewerVersion(updateInfo.remoteVersion, currentVersion)) {
-                        pendingUpdate = updateInfo
-                        onUpdateAvailable?.invoke(updateInfo)
-                    }
-                }
-            } catch (_: Exception) {}
+            val rawText = fetchTrustedText(GIST_UPDATE_URL) ?: return@Thread
+            val updateInfo = parseUpdate(rawText)
+            if (updateInfo != null && isNewerVersion(updateInfo.remoteVersion, currentVersion)) {
+                pendingUpdate = updateInfo
+                onUpdateAvailable?.invoke(updateInfo)
+            }
         }.start()
     }
 
@@ -142,7 +188,7 @@ object RemoteManager {
             }
         }
 
-        return if (quotedLines.size >= 2) {
+        return if (quotedLines.size >= 2 && isTrustedGitHubUrl(quotedLines[1])) {
             FomoUpdateInfo(quotedLines[0], quotedLines[1])
         } else null
     }

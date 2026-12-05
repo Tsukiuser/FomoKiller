@@ -21,7 +21,8 @@ class WearMessageListenerService : WearableListenerService() {
     override fun onMessageReceived(messageEvent: MessageEvent) {
         super.onMessageReceived(messageEvent)
         if (messageEvent.path == "/mode_updated") {
-            val modeStr = String(messageEvent.data, Charsets.UTF_8)
+            if (messageEvent.data.isEmpty() || messageEvent.data.size > 64) return
+            val modeStr = String(messageEvent.data, Charsets.UTF_8).trim()
             handleModeReceived(modeStr)
         }
     }
@@ -46,11 +47,11 @@ class WearMessageListenerService : WearableListenerService() {
     private fun handleModeReceived(modeStr: String) {
         try {
             val mode = FomoMode.valueOf(modeStr)
-            val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val prefs = applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs.edit().putString(KEY_ACTIVE_MODE, mode.name).apply()
 
             // Notifier l'activité si elle est ouverte
-            sendBroadcast(Intent(ACTION_WEAR_MODE_CHANGED).apply {
+            applicationContext.sendBroadcast(Intent(ACTION_WEAR_MODE_CHANGED).apply {
                 setPackage(packageName)
                 putExtra("mode", mode.name)
             })

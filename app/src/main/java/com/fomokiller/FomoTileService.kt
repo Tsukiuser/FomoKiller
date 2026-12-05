@@ -15,7 +15,7 @@ class FomoTileService : TileService() {
 
     private fun updateTile() {
         val tile = qsTile ?: return
-        AppState.init(this)
+        AppState.init(applicationContext)
         val currentMode = AppState.currentMode
         
         tile.state = if (currentMode != FomoMode.OFF) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
@@ -38,13 +38,17 @@ class FomoTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        AppState.init(this)
+        AppState.init(applicationContext)
         val currentMode = AppState.currentMode
         
         // On récupère le mode cible configuré dans les réglages
         val prefs = getSharedPreferences("fomokiller_prefs", Context.MODE_PRIVATE)
         val targetModeStr = prefs.getString("tile_target_mode", "KILL_ALL") ?: "KILL_ALL"
-        val targetMode = FomoMode.valueOf(targetModeStr)
+        val targetMode = try {
+            FomoMode.valueOf(targetModeStr)
+        } catch (_: IllegalArgumentException) {
+            FomoMode.KILL_ALL
+        }
 
         val newMode = if (currentMode == FomoMode.OFF) targetMode else FomoMode.OFF
         
@@ -55,7 +59,7 @@ class FomoTileService : TileService() {
         FomoNotificationService.triggerApplyMode(this)
         
         // Diffuser un broadcast pour l'UI (MainActivity)
-        sendBroadcast(Intent(FomoNotificationService.ACTION_STATE_CHANGED))
+        sendBroadcast(Intent(FomoNotificationService.ACTION_STATE_CHANGED).apply { setPackage(packageName) })
         
         updateTile()
     }

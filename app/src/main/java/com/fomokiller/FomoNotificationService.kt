@@ -3,15 +3,22 @@ package com.fomokiller
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import java.util.concurrent.ConcurrentHashMap
 
 class FomoNotificationService : NotificationListenerService() {
 
@@ -21,6 +28,7 @@ class FomoNotificationService : NotificationListenerService() {
         const val CHANNEL_SILENT_ID = "fomo_recovered_silent"
         const val ACTION_STATE_CHANGED = "com.fomokiller.STATE_CHANGED"
         const val ACTION_REQUEST_APPLY_MODE = "com.fomokiller.REQUEST_APPLY_MODE"
+        @Volatile
         var instance: FomoNotificationService? = null
 
         fun triggerApplyMode(context: Context) {
@@ -46,15 +54,19 @@ class FomoNotificationService : NotificationListenerService() {
         }
     }
 
-    private val heldNotifications = mutableMapOf<String, HeldNotif>()
+    private val heldNotifications = ConcurrentHashMap<String, HeldNotif>()
 
     data class HeldNotif(
         val packageName: String,
         val tag: String?,
         val id: Int,
-        val notification: Notification,
+        val notification: Notification?,
         val key: String,
-        val originalChannelId: String? = null
+        val originalChannelId: String? = null,
+        val title: String = "",
+        val text: String = "",
+        val whenTime: Long = System.currentTimeMillis(),
+        val isSilent: Boolean = false
     )
 
     override fun onCreate() {
@@ -68,17 +80,8 @@ class FomoNotificationService : NotificationListenerService() {
     private fun loadPersistedNotifications() {
         try {
             val list = NotificationStorage.loadAll(this)
-            for (sbn in list) {
-                val pkg = sbn.packageName ?: continue
-                val channelId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) sbn.notification.channelId else null
-                heldNotifications[sbn.key] = HeldNotif(
-                    packageName = pkg,
-                    tag = sbn.tag,
-                    id = sbn.id,
-                    notification = sbn.notification,
-                    key = sbn.key,
-                    originalChannelId = channelId
-                )
+            for (held in list) {
+                heldNotifications[held.key] = held
             }
             Log.d(TAG, "Notifications persistées rechargées: ${heldNotifications.size}")
         } catch (e: Exception) {
@@ -128,14 +131,14 @@ class FomoNotificationService : NotificationListenerService() {
         Handler(Looper.getMainLooper()).postDelayed({
             applyCurrentMode()
         }, 500)
-        sendBroadcast(Intent(ACTION_STATE_CHANGED))
+        sendBroadcast(Intent(ACTION_STATE_CHANGED).apply { setPackage(packageName) })
     }
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
         if (instance == this) instance = null
         Log.d(TAG, "onListenerDisconnected")
-        sendBroadcast(Intent(ACTION_STATE_CHANGED))
+        sendBroadcast(Intent(ACTION_STATE_CHANGED).apply { setPackage(packageName) })
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -168,13 +171,21 @@ class FomoNotificationService : NotificationListenerService() {
         }
     }
 
-    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+    override fun onNotificationRemoved(
+        sbn: StatusBarNotification?,
+        rankingMap: RankingMap?,
+        reason: Int
+    ) {
         sbn ?: return
-        // Si l'application émettrice supprime sa notification à la source (ex: message lu sur le Web),
-        // on la retire toujours de notre rétention pour ne pas la restaurer inutilement plus tard.
+        // Ignorer la suppression si elle a été déclenchée par cancelNotification() du listener
+        if (reason == REASON_LISTENER_CANCEL || reason == REASON_LISTENER_CANCEL_ALL) {
+            return
+        }
+        // Si l'application émettrice ou l'utilisateur supprime la notification à la source (ex: message lu sur le Web),
+        // on la retire de notre rétention pour ne pas la restaurer inutilement plus tard.
         heldNotifications.remove(sbn.key)
         NotificationStorage.remove(this, sbn.key)
-        Log.d(TAG, "Notification retirée de la source: ${sbn.key}")
+        Log.d(TAG, "Notification retirée de la source (reason=$reason): ${sbn.key}")
     }
 
     fun applyCurrentMode() {
@@ -215,19 +226,39 @@ class FomoNotificationService : NotificationListenerService() {
         }
     }
 
+    private fun isNotificationSilent(notification: Notification, channelId: String?): Boolean {
+        val originalChannel = channelId?.lowercase() ?: ""
+        if (originalChannel.contains("silent") || originalChannel.contains("quiet") || originalChannel.contains("discret")) {
+            return true
+        }
+        return (notification.defaults and Notification.DEFAULT_SOUND == 0) &&
+                (notification.defaults and Notification.DEFAULT_VIBRATE == 0) &&
+                notification.sound == null &&
+                notification.vibrate == null
+    }
+
     private fun holdAndCancel(sbn: StatusBarNotification) {
         val pkg = sbn.packageName ?: return
         val channelId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) sbn.notification.channelId else null
-        
-        heldNotifications[sbn.key] = HeldNotif(
+        val (title, text) = NotificationTextExtractor.extractFullText(sbn)
+        val silent = isNotificationSilent(sbn.notification, channelId)
+
+        val whenTime = if (sbn.notification.`when` > 0L) sbn.notification.`when` else sbn.postTime
+
+        val held = HeldNotif(
             packageName = pkg,
             tag = sbn.tag,
             id = sbn.id,
             notification = sbn.notification,
             key = sbn.key,
-            originalChannelId = channelId
+            originalChannelId = channelId,
+            title = title,
+            text = text,
+            whenTime = whenTime,
+            isSilent = silent
         )
-        NotificationStorage.save(this, sbn)
+        heldNotifications[sbn.key] = held
+        NotificationStorage.save(this, held)
 
         try {
             cancelNotification(sbn.key)
@@ -258,9 +289,7 @@ class FomoNotificationService : NotificationListenerService() {
     private fun releaseNowAllowed() {
         val keysToRemove = heldNotifications.filter { entry ->
             val held = entry.value
-            val extras = held.notification.extras
-            val (title, text) = NotificationTextExtractor.extractFullText(extras)
-            !AppState.shouldBlockNotification(held.packageName, title, text) 
+            !AppState.shouldBlockNotification(held.packageName, held.title, held.text)
         }.keys
         if (keysToRemove.isEmpty()) return
         
@@ -275,76 +304,138 @@ class FomoNotificationService : NotificationListenerService() {
     }
 
     private fun determineChannelId(held: HeldNotif): String {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val originalChannel = held.originalChannelId?.lowercase() ?: ""
-            // Si le canal d'origine mentionne "silent", "quiet", "discret" ou si l'importance est basse
-            if (originalChannel.contains("silent") || originalChannel.contains("quiet") || originalChannel.contains("discret")) {
-                return CHANNEL_SILENT_ID
-            }
-            // Vérification si la notification ne fait ni son ni vibration
-            val isSilent = (held.notification.defaults and Notification.DEFAULT_SOUND == 0) &&
-                    (held.notification.defaults and Notification.DEFAULT_VIBRATE == 0) &&
-                    held.notification.sound == null &&
-                    held.notification.vibrate == null
-            if (isSilent) {
-                return CHANNEL_SILENT_ID
-            }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && held.isSilent) {
+            return CHANNEL_SILENT_ID
         }
         return CHANNEL_DEFAULT_ID
     }
 
+    private fun drawableToBitmap(drawable: Drawable, maxSize: Int = 128): Bitmap {
+        if (drawable is BitmapDrawable && drawable.bitmap != null) {
+            return drawable.bitmap
+        }
+        val width = if (drawable.intrinsicWidth > 0) drawable.intrinsicWidth.coerceAtMost(maxSize) else maxSize
+        val height = if (drawable.intrinsicHeight > 0) drawable.intrinsicHeight.coerceAtMost(maxSize) else maxSize
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        drawable.setBounds(0, 0, canvas.width, canvas.height)
+        drawable.draw(canvas)
+        return bitmap
+    }
+
+    private fun buildRestoredNotification(
+        held: HeldNotif,
+        appLabel: String,
+        includeActions: Boolean
+    ): Notification {
+        val pm = packageManager
+        val targetChannelId = determineChannelId(held)
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, targetChannelId)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+
+        val notif = held.notification
+        val extras = notif?.extras
+        val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.takeIf { it.isNotBlank() }
+            ?: held.title.takeIf { it.isNotBlank() }
+            ?: appLabel
+        val text = held.text.takeIf { it.isNotBlank() }
+            ?: extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+            ?: ""
+
+        builder.setContentTitle(title)
+            .setContentText(text)
+            .setSubText(appLabel)
+            .setWhen(held.whenTime)
+            .setShowWhen(true)
+            .setAutoCancel(true)
+            .setGroup("fomo_group_${held.packageName}")
+
+        if (text.isNotBlank()) {
+            builder.setStyle(Notification.BigTextStyle().bigText(text))
+        }
+
+        // Small icon : convertir l'Icon d'origine en Bitmap pour éviter les rejets cross-package
+        val smallIconBitmap = try {
+            notif?.smallIcon?.loadDrawable(this)?.let { drawableToBitmap(it, 96) }
+        } catch (_: Exception) {
+            null
+        }
+        if (smallIconBitmap != null) {
+            builder.setSmallIcon(Icon.createWithBitmap(smallIconBitmap))
+        } else {
+            builder.setSmallIcon(R.drawable.ic_tile_fomo)
+        }
+
+        // Large icon : avatar d'origine sinon icône de l'application d'origine (jamais celle de FomoKiller)
+        val largeIconBitmap = try {
+            notif?.getLargeIcon()?.loadDrawable(this)?.let { drawableToBitmap(it, 192) }
+                ?: drawableToBitmap(pm.getApplicationIcon(held.packageName), 192)
+        } catch (_: Exception) {
+            null
+        }
+        if (largeIconBitmap != null) {
+            builder.setLargeIcon(largeIconBitmap)
+        }
+
+        if (notif != null) {
+            builder.setContentIntent(notif.contentIntent)
+            builder.setDeleteIntent(notif.deleteIntent)
+            if (includeActions) {
+                notif.actions?.forEach { action ->
+                    builder.addAction(action)
+                }
+            }
+        } else {
+            // Notification rechargée depuis le disque après redémarrage du service
+            val launchIntent = pm.getLaunchIntentForPackage(held.packageName)
+            if (launchIntent != null) {
+                val pi = PendingIntent.getActivity(
+                    this,
+                    held.packageName.hashCode(),
+                    launchIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                builder.setContentIntent(pi)
+            }
+        }
+
+        return builder.build()
+    }
+
     private fun repostNotification(held: HeldNotif) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val pm = packageManager
+
+        // Récupération du nom de l'app d'origine
+        val appLabel: String = try {
+            val appInfo = pm.getApplicationInfo(held.packageName, 0)
+            pm.getApplicationLabel(appInfo).toString()
+        } catch (e: Exception) {
+            repostSimple(held) // Fallback si l'app a été désinstallée entre temps
+            return
+        }
+
+        // Tag composite unique prévenant toute collision d'ID entre applications distinctes
+        val uniqueTag = "fomo_${held.packageName}_${held.tag ?: ""}"
+
         try {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val pm = packageManager
-            
-            // Récupération des infos de l'app d'origine pour l'identité
-            val appLabel: String
-            try {
-                val appInfo = pm.getApplicationInfo(held.packageName, 0)
-                appLabel = pm.getApplicationLabel(appInfo).toString()
-            } catch (e: Exception) {
-                repostSimple(held) // Fallback si l'app a été désinstallée entre temps
-                return
-            }
-
-            val targetChannelId = determineChannelId(held)
-            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                Notification.Builder(this, targetChannelId)
-            } else {
-                @Suppress("DEPRECATION")
-                Notification.Builder(this)
-            }
-
-            val extras = held.notification.extras
-            val title = extras?.getCharSequence(Notification.EXTRA_TITLE) ?: appLabel
-            val text = extras?.getCharSequence(Notification.EXTRA_TEXT) ?: ""
-
-            builder.setContentTitle(title)
-                .setContentText(text)
-                .setSmallIcon(held.notification.smallIcon) 
-                .setLargeIcon(held.notification.getLargeIcon())
-                .setSubText(appLabel) 
-                .setContentIntent(held.notification.contentIntent)
-                .setDeleteIntent(held.notification.deleteIntent)
-                .setWhen(held.notification.`when`)
-                .setShowWhen(true)
-                .setAutoCancel(true)
-                .setGroup("fomo_group_${held.packageName}") 
-
-            // Transfert des boutons d'actions (Répondre, Like, etc.)
-            held.notification.actions?.forEach { action ->
-                builder.addAction(action)
-            }
-
-            // Tag composite unique prévenant toute collision d'ID entre applications distinctes
-            val uniqueTag = "fomo_${held.packageName}_${held.tag ?: ""}"
-
-            nm.notify(uniqueTag, held.id, builder.build())
+            val built = buildRestoredNotification(held, appLabel, includeActions = true)
+            nm.notify(uniqueTag, held.id, built)
             Log.d(TAG, "Notification relâchée avec tag unique: $uniqueTag (id: ${held.id})")
         } catch (e: Exception) {
-            Log.e(TAG, "Erreur lors du renvoi complet: ${e.message}")
-            repostSimple(held)
+            Log.w(TAG, "Renvoi avec actions échoué (${e.message}), nouvelle tentative sans actions")
+            try {
+                val builtWithoutActions = buildRestoredNotification(held, appLabel, includeActions = false)
+                nm.notify(uniqueTag, held.id, builtWithoutActions)
+                Log.d(TAG, "Notification relâchée sans actions: $uniqueTag (id: ${held.id})")
+            } catch (e2: Exception) {
+                Log.e(TAG, "Erreur lors du renvoi complet: ${e2.message}")
+                repostSimple(held)
+            }
         }
     }
 
@@ -358,13 +449,17 @@ class FomoNotificationService : NotificationListenerService() {
                 @Suppress("DEPRECATION")
                 Notification.Builder(this)
             }
-            builder.setContentTitle(held.packageName)
-                .setContentText(getString(R.string.msg_restored))
-                .setSmallIcon(R.mipmap.ic_launcher)
+            val title = held.title.takeIf { it.isNotBlank() } ?: held.packageName
+            val text = held.text.takeIf { it.isNotBlank() } ?: getString(R.string.msg_restored)
+            builder.setContentTitle(title)
+                .setContentText(text)
+                .setSmallIcon(R.drawable.ic_tile_fomo)
                 .setAutoCancel(true)
 
             val uniqueTag = "fomo_${held.packageName}_${held.tag ?: ""}"
             nm.notify(uniqueTag, held.id, builder.build())
-        } catch (e: Exception) { /* Echec total */ }
+        } catch (e: Exception) {
+            Log.e(TAG, "Echec total repostSimple: ${e.message}")
+        }
     }
 }

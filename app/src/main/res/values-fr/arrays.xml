@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Synonymes pour l'inventaire en ligne des App Actions / Gemini / Google Assistant -->
+    <string-array name="feature_off_synonyms">
+        <item>Désactivé</item>
+        <item>Désactiver</item>
+        <item>Off</item>
+        <item>Arrêter</item>
+        <item>Arrêt</item>
+        <item>Couper</item>
+        <item>Aucun</item>
+        <item>Mode désactivé</item>
+    </string-array>
+
+    <string-array name="feature_kill_all_synonyms">
+        <item>Activé</item>
+        <item>Activer</item>
+        <item>Bloquer</item>
+        <item>Bloquer tout</item>
+        <item>Mode bloquer</item>
+        <item>Kill all</item>
+        <item>On</item>
+        <item>Mode activé</item>
+    </string-array>
+
+    <string-array name="feature_vip_only_synonyms">
+        <item>Protégé</item>
+        <item>VIP</item>
+        <item>Mode VIP</item>
+        <item>VIP uniquement</item>
+        <item>Seulement VIP</item>
+        <item>Liste blanche</item>
+        <item>Mode protégé</item>
+    </string-array>
+
+    <!-- Modèles de requêtes pour les actions personnalisées Assistant -->
+    <string-array name="custom_mode_query_patterns">
+        <item>passer en mode $mode</item>
+        <item>mettre en mode $mode</item>
+        <item>activer le mode $mode</item>
+        <item>changer le mode pour $mode</item>
+    </string-array>
+</resources>

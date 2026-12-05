@@ -60,3 +60,7 @@ Thumbs.db
 desktop.ini
 *.swp
 *~
+
+.agent/
+AGENTS.md
+mémoire artificielle.txt
