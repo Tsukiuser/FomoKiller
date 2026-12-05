@@ -41,7 +41,7 @@ Traditional **"Do Not Disturb" (DND)** modes are too binary: either you get inte
 3. Open the file to install it (enable *"Install from unknown sources"* if prompted).
 4. **First Launch:** Grant the **Notification Access** permission when guided by the app so it can filter your alerts.
 
-> **⚠️ Installation Note (Google Play Protect):** Because FomoKiller is currently in **Beta** and uses an unsigned APK, Google Play Protect may display a warning during installation. Simply tap **"More details"** (or expand the message) and select **"Install anyway"**. You can verify the APK's safety anytime via [VirusTotal](https://www.virustotal.com/).
+> **⚠️ Installation Note (Google Play Protect):** Because FomoKiller is currently in **Beta** and uses an unsigned APK, Google Play Protect may display a warning during installation. Simply tap **"More details"** (or expand the message) and select **"Install anyway"**. After that, Play Protect **don't say anything after**. You can verify the APK's safety anytime via [VirusTotal](https://www.virustotal.com/).
 
 ### Option 2: Build from Source (For Developers)
 1. Clone this repository:
@@ -53,6 +53,7 @@ Traditional **"Do Not Disturb" (DND)** modes are too binary: either you get inte
    ```bash
    ./gradlew assembleDebug
 
+> If you are proficient with ADB and the Android build process, you can also compile the Wear version, which work as a remote control, and then install it via ADB.
 
 
 ---
@@ -126,8 +127,5 @@ Distributed under the **MIT License**. See the `LICENSE` file for details.
 ---
 
 *Built with ❤️ to help you reclaim your focus and time.*
-
-```
-
 
 ```
